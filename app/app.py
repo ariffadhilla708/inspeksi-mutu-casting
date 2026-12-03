@@ -41,39 +41,83 @@ def muat_model(path, mtime):
     return joblib.load(path)
 
 
-def latih_model(train_dir, progress):
+META_PATH = MODEL_PATH.replace(".joblib", "_info.json")
+KELAS = {"ok_front": 0, "def_front": 1}
+
+
+def latih_dari_daftar(sumber, progress):
+    """sumber: list of (fungsi_baca_bytes, label). Melatih Random Forest lalu menyimpannya."""
     X, y = [], []
-    berkas = [(os.path.join(train_dir, k, f), lab) for lab, k in enumerate(["ok_front", "def_front"])
-              for f in sorted(os.listdir(os.path.join(train_dir, k)))]
-    for i, (p, lab) in enumerate(berkas):
-        g = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+    for i, (baca, lab) in enumerate(sumber):
+        g = cv2.imdecode(np.frombuffer(baca(), np.uint8), cv2.IMREAD_GRAYSCALE)
         if g is not None:
             X.append(fitur(praproses(g))); y.append(lab)
         if i % 200 == 0:
-            progress.progress(i / len(berkas), text=f"Membaca citra latih {i} dari {len(berkas)} ...")
+            progress.progress(i / len(sumber), text=f"Mengekstrak fitur citra latih {i:,} dari {len(sumber):,} ...")
     progress.progress(1.0, text="Melatih Random Forest ...")
     rf = RandomForestClassifier(n_estimators=300, n_jobs=-1, random_state=42).fit(np.array(X), np.array(y))
     joblib.dump(rf, MODEL_PATH)
-    return len(X)
+    info = dict(sumber="dilatih ulang di aplikasi", baik=int(y.count(0)), cacat=int(y.count(1)),
+                waktu=pd.Timestamp.now().strftime("%d-%m-%Y %H:%M"))
+    pd.Series(info).to_json(META_PATH)
+    return info
+
+
+def label_dari_path(nama):
+    """'train/ok_front/a.jpg' -> 0, 'train/def_front/b.jpg' -> 1, selain itu None."""
+    for bagian in nama.replace("\\", "/").split("/"):
+        if bagian in KELAS:
+            return KELAS[bagian]
+    return None
 
 
 # ---------- sidebar ----------
 st.sidebar.header("Pengaturan")
 if os.path.exists(MODEL_PATH):
-    st.sidebar.success("Model siap: Random Forest (HOG + LBP)")
+    if os.path.exists(META_PATH):
+        info = pd.read_json(META_PATH, typ="series")
+        st.sidebar.success(f"Model siap: Random Forest (HOG + LBP), {info.sumber} pada {info.waktu} "
+                           f"dengan {info.baik + info.cacat:,} citra ({info.baik:,} baik, {info.cacat:,} cacat).")
+    else:
+        st.sidebar.success("Model siap: Random Forest (HOG + LBP), model bawaan yang dilatih dengan 6.633 citra latih resmi.")
 else:
     st.sidebar.warning("Model belum ada. Latih dulu di bawah ini.")
 
-with st.sidebar.expander("Latih model dari folder train", expanded=not os.path.exists(MODEL_PATH)):
-    train_dir = st.text_input("Lokasi folder train (berisi ok_front dan def_front)", value="data/casting_data/train")
-    if st.button("Latih model"):
-        if not (os.path.isdir(os.path.join(train_dir, "ok_front")) and os.path.isdir(os.path.join(train_dir, "def_front"))):
-            st.error("Folder tidak valid. Harus berisi subfolder ok_front dan def_front.")
-        else:
-            bar = st.progress(0.0)
-            n = latih_model(train_dir, bar)
-            st.success(f"Model dilatih dengan {n:,} citra dan disimpan.")
-            st.rerun()
+with st.sidebar.expander("Latih ulang model dengan data latih", expanded=not os.path.exists(MODEL_PATH)):
+    tab_up, tab_lokal = st.tabs(["Upload folder train", "Folder di komputer ini"])
+    with tab_up:
+        st.caption("Klik Browse, lalu pilih folder **train** (yang berisi subfolder ok_front dan def_front). "
+                   "Semua gambar di dalamnya ikut ter-upload. Untuk 6.633 gambar, upload butuh beberapa menit.")
+        up_train = st.file_uploader("Folder train", type=["jpg", "jpeg", "png", "bmp"],
+                                    accept_multiple_files="directory", key="up_train")
+        if up_train:
+            berlabel = [(f, label_dari_path(f.name)) for f in up_train]
+            berlabel = [(f, lab) for f, lab in berlabel if lab is not None]
+            n_ok = sum(1 for _, lab in berlabel if lab == 0); n_def = len(berlabel) - n_ok
+            st.write(f"Terbaca: **{n_ok:,}** gambar baik (ok_front), **{n_def:,}** gambar cacat (def_front).")
+            if n_ok == 0 or n_def == 0:
+                st.error("Harus ada gambar di subfolder ok_front dan def_front.")
+            elif st.button("Latih model dari folder yang di-upload"):
+                info = latih_dari_daftar([(f.getvalue, lab) for f, lab in berlabel], st.progress(0.0))
+                st.success(f"Model dilatih dengan {info['baik'] + info['cacat']:,} citra dan langsung dipakai.")
+                st.rerun()
+    with tab_lokal:
+        st.caption("Hanya untuk aplikasi yang dijalankan di komputer sendiri.")
+        train_dir = st.text_input("Lokasi folder train (berisi ok_front dan def_front)", value="data/casting_data/train")
+        if st.button("Latih model dari folder lokal"):
+            if not all(os.path.isdir(os.path.join(train_dir, k)) for k in KELAS):
+                st.error("Folder tidak valid. Harus berisi subfolder ok_front dan def_front.")
+            else:
+                sumber = []
+                for k, lab in KELAS.items():
+                    for f in sorted(os.listdir(os.path.join(train_dir, k))):
+                        p = os.path.join(train_dir, k, f)
+                        sumber.append(((lambda p=p: open(p, "rb").read()), lab))
+                info = latih_dari_daftar(sumber, st.progress(0.0))
+                st.success(f"Model dilatih dengan {info['baik'] + info['cacat']:,} citra dan disimpan.")
+                st.rerun()
+    st.caption("Catatan: di versi online, model hasil latih ulang hilang saat aplikasi dimulai ulang, "
+               "lalu kembali ke model bawaan.")
 
 st.sidebar.subheader("Zona keputusan")
 batas = st.sidebar.slider("Peluang cacat: batas LOLOS dan batas TOLAK", 0.0, 1.0, (0.30, 0.70), 0.05)
