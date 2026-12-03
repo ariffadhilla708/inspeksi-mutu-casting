@@ -1,0 +1,19 @@
+# dataset dan hasil olahan (terlalu besar untuk GitHub)
+data/*
+!data/README.md
+*.joblib
+inspeksi/
+citra_baru/
+figs/
+
+# Python dan Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# sistem operasi
+.DS_Store
+Thumbs.db
+desktop.ini
