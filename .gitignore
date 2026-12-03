@@ -2,6 +2,7 @@
 data/*
 !data/README.md
 *.joblib
+!app/model_rf_casting.joblib
 inspeksi/
 citra_baru/
 figs/

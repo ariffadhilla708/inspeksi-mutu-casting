@@ -89,7 +89,22 @@ if not os.path.exists(MODEL_PATH):
     st.stop()
 model = muat_model(MODEL_PATH, os.path.getmtime(MODEL_PATH))
 
+class GambarContoh:
+    """Meniru file hasil upload, untuk gambar contoh di folder app/contoh."""
+    def __init__(self, path):
+        self.name = os.path.basename(path)
+        self._path = path
+    def getvalue(self):
+        with open(self._path, "rb") as fh:
+            return fh.read()
+
+CONTOH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "contoh")
 files = st.file_uploader("Pilih gambar", type=["jpg", "jpeg", "png", "bmp"], accept_multiple_files=True)
+if os.path.isdir(CONTOH_DIR):
+    pakai_contoh = st.toggle("Belum punya gambar? Coba dengan 6 gambar contoh dari data uji")
+    if pakai_contoh and not files:
+        files = [GambarContoh(os.path.join(CONTOH_DIR, f)) for f in sorted(os.listdir(CONTOH_DIR))
+                 if f.lower().endswith((".jpg", ".jpeg", ".png", ".bmp"))]
 if not files:
     st.stop()
 
